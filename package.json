@@ -43,7 +43,7 @@
 		"sodium-native": "^5.1.0",
 		"tsup": "^9.0.0",
 		"typescript": "^7.0.0",
-		"ws": "^8.19.0"
+		"ws": "^8.23.0"
 	},
 	"devDependencies": {
 		"@sapphire/cli": "^1.9.3",
