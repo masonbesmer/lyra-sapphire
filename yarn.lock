@@ -107,13 +107,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@discordjs/opus@npm:^0.10.0":
-  version: 0.10.0
-  resolution: "@discordjs/opus@npm:0.10.0"
+"@discordjs/opus@npm:^0.11.0":
+  version: 0.11.0
+  resolution: "@discordjs/opus@npm:0.11.0"
   dependencies:
     "@discordjs/node-pre-gyp": "npm:^0.4.5"
-    node-addon-api: "npm:^8.1.0"
-  checksum: 10c0/d7cb5f95c4b9556b3dc6b32e5a5f589396230fcdce33e4aab98d8623bcc8895b0776116255ffb93c5dcca0fb98db3e39b6b70f1687dc2104e0a9f189b5e28362
+    node-addon-api: "npm:^8.9.2"
+  checksum: 10c0/b6f1bedf621202b58c87bbd564f35a4857ec23d0e28550fc33ff36b9b06f7bb58f18555801945788a1fae4698079e70f9a65eeb4950fa5806c2597a02ff8321a
   languageName: node
   linkType: hard
 
@@ -3299,7 +3299,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "lyra-sapphire@workspace:."
   dependencies:
-    "@discordjs/opus": "npm:^0.10.0"
+    "@discordjs/opus": "npm:^0.11.0"
     "@discordjs/voice": "npm:^0.19.2"
     "@ffmpeg-installer/ffmpeg": "npm:^1.1.0"
     "@sapphire/cli": "npm:^1.9.3"
@@ -3520,7 +3520,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-addon-api@npm:^8.0.0, node-addon-api@npm:^8.1.0":
+"node-addon-api@npm:^8.0.0, node-addon-api@npm:^8.9.2":
   version: 8.9.2
   resolution: "node-addon-api@npm:8.9.2"
   dependencies:
