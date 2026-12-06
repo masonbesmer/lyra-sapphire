@@ -4285,13 +4285,13 @@ __metadata:
   linkType: hard
 
 "sodium-native@npm:^5.1.0":
-  version: 5.2.0
-  resolution: "sodium-native@npm:5.2.0"
+  version: 5.2.2
+  resolution: "sodium-native@npm:5.2.2"
   dependencies:
     bare-assert: "npm:^1.2.0"
     require-addon: "npm:^1.1.0"
     which-runtime: "npm:^1.2.1"
-  checksum: 10c0/9dd0163cd20831dbe114f30df3a13e270b53da1b70fc5bd64fa2e5822d8cbaf6b995a64832bdad09a571a8cf247e9be6fd43b577832324a9a7889445375418ae
+  checksum: 10c0/46e8bd3b280fd5925888c3e0ed4c675c4362c40fc529d0cf5bae1a8d6994d35e6fe4351db21be9b291118159439a55c9074de4b8ea09be414d6e3afb2473b673
   languageName: node
   linkType: hard
 
