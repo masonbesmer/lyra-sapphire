@@ -12,7 +12,7 @@ vi.mock('../../../src/lib/voice/weather', async (importOriginal) => ({
 
 import { setMusicConfig, setVoiceAssistantConfig, type VoiceAssistantConfig } from '../../../src/lib/config';
 import { db } from '../../../src/lib/database';
-import { dispatch, reportUnknownCommand } from '../../../src/lib/voice/dispatch';
+import { converse, dispatch, reportUnknownCommand } from '../../../src/lib/voice/dispatch';
 import { parse, type ParsedIntent } from '../../../src/lib/voice/intents';
 import { cancel, list } from '../../../src/lib/voice/timers';
 import { getMusicBotChannelId } from '../../../src/lib/voice/musicClient';
@@ -318,5 +318,65 @@ describe('reportUnknownCommand', () => {
 		configure({ ack_mode: 'none' });
 		await reportUnknownCommand(guildId, USER, 'huh', TEXT_CHANNEL);
 		expect(sent).toEqual([]);
+	});
+});
+
+describe('converse', () => {
+	let bodies: any[];
+	let replies: unknown[];
+
+	beforeEach(() => {
+		bodies = [];
+		replies = [];
+		vi.stubEnv('ANTHROPIC_API_KEY', 'sk-test');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_input: string, init: RequestInit) => {
+				bodies.push(JSON.parse(init.body as string));
+				return new Response(JSON.stringify(replies.shift()), { status: 200 });
+			})
+		);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+	});
+
+	it('runs a tool call as the speaker and replies with the answer', async () => {
+		configure();
+		replies.push(
+			{ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'skip_track', input: {} }] },
+			{ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Skipped it.' }] }
+		);
+		await converse(guildId, USER, 'next one please', TEXT_CHANNEL);
+		expect(player!.skip).toHaveBeenCalled();
+		expect(sent).toEqual([`💬 <@${USER}> Skipped it.`]);
+		expect(logged()).toEqual([
+			{ intent: 'skip', dispatched: 1 },
+			{ intent: 'claude', dispatched: 1 }
+		]);
+	});
+
+	it('applies the DJ gate to tool calls', async () => {
+		configure({ require_dj: true });
+		setMusicConfig({ guild_id: guildId, dj_role_id: 'dj' });
+		replies.push(
+			{ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'skip_track', input: {} }] },
+			{ stop_reason: 'end_turn', content: [{ type: 'text', text: 'You need the DJ role for that.' }] }
+		);
+		await converse(guildId, USER, 'skip this', TEXT_CHANNEL);
+		expect(player!.skip).not.toHaveBeenCalled();
+		expect(bodies[1].messages.at(-1).content[0]).toMatchObject({ is_error: true, content: expect.stringContaining('DJ role') });
+	});
+
+	it('says so when Claude cannot be reached', async () => {
+		configure();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('nope', { status: 500 }))
+		);
+		await converse(guildId, USER, 'hello', TEXT_CHANNEL);
+		expect(sent).toEqual([`⚠️ <@${USER}> couldn't reach Claude, check the logs.`]);
 	});
 });
