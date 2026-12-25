@@ -86,6 +86,11 @@ services:
       - VOICE_TIMEZONE=${VOICE_TIMEZONE:-}
       # Where "what's the weather" looks when no place is said.
       - VOICE_HOME_LOCATION=${VOICE_HOME_LOCATION:-}
+      # Optional: Claude as the voice assistant's brain. Unset key means grammar + Gemini only.
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - CLAUDE_MODEL=${CLAUDE_MODEL:-}
+      - CLAUDE_GUILD_IDS=${CLAUDE_GUILD_IDS:-}
+      - CLAUDE_WEB_SEARCH=${CLAUDE_WEB_SEARCH:-}
     # Without this the bot races Lavalink's boot on a stack redeploy and loses: Shoukaku 4.3.0
     # keeps the first attempt's connectError set even when a later retry succeeds, so it tears
     # down the good socket, and Shoukaku#addNode consumes the node's 'disconnect' to delete it

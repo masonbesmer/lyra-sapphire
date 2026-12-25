@@ -5,9 +5,10 @@ import type { Guild, VoiceBasedChannel } from 'discord.js';
 import { getVoiceAssistantConfig, isVoiceOptedOut, logVoiceCommand, setVoiceAssistantConfig } from '../config';
 import { createChannelAudioSource, type AudioSource } from './audioSource';
 import { ensureReceiveConnection, releaseReceiveConnection } from './connection';
-import { dispatch, reportUnknownCommand } from './dispatch';
+import { claudeConfigured, forgetConversations } from './claude';
+import { converse, dispatch, reportUnknownCommand, SILENT_DISPATCH_CONFIDENCE } from './dispatch';
 import { getMusicClient } from './musicClient';
-import { parse } from './intents';
+import { parse, type ParsedIntent } from './intents';
 import { geminiQuestion } from './search';
 import { transcribe } from './sttClient';
 import { playChime, stopPlayback } from './playback';
@@ -105,6 +106,19 @@ async function onWake(key: StreamKey) {
 	}
 }
 
+/**
+ * Whether Claude, rather than the grammar, should handle an utterance.
+ *
+ * A confident grammar hit stays on the grammar: "skip" doesn't need a model round trip, and the
+ * grammar answers in milliseconds. Everything else — no match, a fuzzy guess, or a search —
+ * goes to Claude when the guild has it, since it can act on the same commands and also talk.
+ */
+export function shouldConverse(guildId: string, grammar: ParsedIntent | null): boolean {
+	if (!claudeConfigured(guildId)) return false;
+	if (!grammar) return true;
+	return grammar.intent === 'search' || grammar.confidence < SILENT_DISPATCH_CONFIDENCE;
+}
+
 async function onUtterance(key: StreamKey, pcm: Float32Array, durationMs: number) {
 	const { guildId, userId } = parseStreamKey(key);
 	const session = sessions.get(guildId);
@@ -125,7 +139,13 @@ async function onUtterance(key: StreamKey, pcm: Float32Array, durationMs: number
 			`[voice/session] ${key} (${durationMs.toFixed(0)}ms audio, stt ${Date.now() - sttStart}ms): ${transcript || '<nothing transcribed>'}`
 		);
 
-		const parsed = transcript ? (parse(transcript) ?? geminiQuestion(guildId, transcript)) : null;
+		const grammar = transcript ? parse(transcript) : null;
+		if (transcript && shouldConverse(guildId, grammar)) {
+			await converse(guildId, userId, transcript, session.textChannelId);
+			return;
+		}
+
+		const parsed = grammar ?? (transcript ? geminiQuestion(guildId, transcript) : null);
 		if (!parsed) {
 			// Answered, not dropped. Overheard conversation never gets this far — the wake word
 			// gates the whole path — so whoever spoke was talking to Lyra, and silence here is
@@ -240,6 +260,8 @@ export async function stopAssistantSession(guildId: string): Promise<void> {
 
 	// Playback must not outlive the connection it plays through.
 	stopPlayback(guildId);
+	// Nor a conversation the session it happened in: a follow-up next session starts fresh.
+	forgetConversations(guildId);
 
 	// Safe unconditionally: music runs on the second client's gateway voice state, so leaving
 	// cannot disconnect the music bot or stop playback.
