@@ -352,7 +352,10 @@ describe('converse', () => {
 		await converse(guildId, USER, 'next one please', TEXT_CHANNEL);
 		expect(player!.skip).toHaveBeenCalled();
 		expect(sent).toEqual([`💬 <@${USER}> Skipped it.`]);
-		expect(logged()).toEqual([{ intent: 'skip', dispatched: 1 }, { intent: 'claude', dispatched: 1 }]);
+		expect(logged()).toEqual([
+			{ intent: 'skip', dispatched: 1 },
+			{ intent: 'claude', dispatched: 1 }
+		]);
 	});
 
 	it('applies the DJ gate to tool calls', async () => {
@@ -369,7 +372,10 @@ describe('converse', () => {
 
 	it('says so when Claude cannot be reached', async () => {
 		configure();
-		vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })));
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('nope', { status: 500 }))
+		);
 		await converse(guildId, USER, 'hello', TEXT_CHANNEL);
 		expect(sent).toEqual([`⚠️ <@${USER}> couldn't reach Claude, check the logs.`]);
 	});

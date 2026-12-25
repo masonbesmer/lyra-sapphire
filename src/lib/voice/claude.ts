@@ -143,7 +143,12 @@ const TOOLS: ToolDefinition[] = [
 		toIntent: (input) => ({ intent: 'volume_rel', slots: { dir: input.direction === 'up' ? 'up' : 'down' } })
 	},
 	{ name: 'shuffle_queue', description: 'Shuffle the queue.', input_schema: NO_INPUT, toIntent: () => ({ intent: 'shuffle', slots: {} }) },
-	{ name: 'now_playing', description: 'Say what is playing right now.', input_schema: NO_INPUT, toIntent: () => ({ intent: 'nowplaying', slots: {} }) },
+	{
+		name: 'now_playing',
+		description: 'Say what is playing right now.',
+		input_schema: NO_INPUT,
+		toIntent: () => ({ intent: 'nowplaying', slots: {} })
+	},
 	{ name: 'show_queue', description: 'List what is coming up next.', input_schema: NO_INPUT, toIntent: () => ({ intent: 'queue', slots: {} }) },
 	{
 		name: 'get_time',
