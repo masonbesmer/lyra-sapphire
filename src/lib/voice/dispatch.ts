@@ -1,16 +1,18 @@
 import { container } from '@sapphire/framework';
+import type { GuildMember } from 'discord.js';
 import { getVoiceAssistantConfig, logVoiceCommand, type VoiceAssistantConfig } from '../config';
 import { checkDJPermission } from '../music';
 import * as musicActions from '../musicActions';
 import type { ActionResult } from '../musicActions';
 import * as assistantActions from './assistantActions';
-import { MUSIC_INTENTS, normalise, type ParsedIntent } from './intents';
+import { askClaude } from './claude';
+import { MUSIC_INTENTS, normalise, type Intent, type ParsedIntent } from './intents';
 import { getMusicBotChannelId } from './musicClient';
 import { playSpeech } from './playback';
 import { synthesize } from './ttsClient';
 
 /** Above this we act silently; below it we name what we heard so a misfire is visible. */
-const SILENT_DISPATCH_CONFIDENCE = 0.8;
+export const SILENT_DISPATCH_CONFIDENCE = 0.8;
 const RELATIVE_VOLUME_STEP = 10;
 
 async function send(channelId: string | null, content: string): Promise<void> {
@@ -129,6 +131,60 @@ async function run(guildId: string, userId: string, parsed: ParsedIntent, textCh
 	}
 }
 
+/** Why the speaker may not run this intent, or null when they may. */
+function gate(guildId: string, member: GuildMember, intent: Intent, config: VoiceAssistantConfig): string | null {
+	if (!MUSIC_INTENTS.has(intent)) return null;
+	// Mirrors the InVoiceWithBot precondition: you have to be where the bot is playing.
+	const botChannelId = getMusicBotChannelId(guildId);
+	if (botChannelId && member.voice.channelId !== botChannelId) return "isn't in the voice channel with me.";
+	if (config.require_dj && !checkDJPermission(member, guildId)) return 'needs the DJ role for that.';
+	return null;
+}
+
+/**
+ * Hands an utterance the grammar couldn't place (or a search) to Claude, which may run any of
+ * the same intents as tools on the speaker's behalf.
+ *
+ * Every tool call goes through the same `gate` as a spoken command, so asking Claude nicely is
+ * no way around DJOnly either. A refusal comes back to Claude as a tool error, and it says so.
+ */
+export async function converse(guildId: string, userId: string, transcript: string, textChannelId: string | null): Promise<void> {
+	const config = getVoiceAssistantConfig(guildId);
+	const guild = container.client.guilds.cache.get(guildId);
+	const member = guild?.members.cache.get(userId) ?? (await guild?.members.fetch(userId).catch(() => null)) ?? null;
+	if (!member) {
+		const reason = "couldn't find you in this server.";
+		logVoiceCommand({ guildId, userId, transcript, intent: 'claude', dispatched: false });
+		await ack(guildId, config.ack_mode, textChannelId, `🚫 <@${userId}> ${reason}`, reason);
+		return;
+	}
+
+	const answer = await askClaude({
+		guildId,
+		userId,
+		speakerName: member.displayName,
+		transcript,
+		execute: async (parsed) => {
+			const refused = gate(guildId, member, parsed.intent, config);
+			if (refused) return { ok: false, error: `the speaker ${refused}`, code: 'bad_input' };
+			const result = await run(guildId, userId, parsed, textChannelId);
+			logVoiceCommand({ guildId, userId, transcript, intent: parsed.intent, confidence: 1, dispatched: result.ok });
+			return result;
+		}
+	});
+
+	if (answer === 'error' || !answer) {
+		logVoiceCommand({ guildId, userId, transcript, intent: 'claude', dispatched: false });
+		const message = answer === 'error' ? "couldn't reach Claude, check the logs." : 'I had nothing to say to that.';
+		await ack(guildId, config.ack_mode, textChannelId, `⚠️ <@${userId}> ${message}`, message);
+		return;
+	}
+
+	logVoiceCommand({ guildId, userId, transcript, intent: 'claude', dispatched: true });
+	const link = answer.url ? ` <${answer.url}>` : '';
+	await ack(guildId, config.ack_mode, textChannelId, `💬 <@${userId}> ${answer.answer}${link}`, answer.answer);
+}
+
 /**
  * Runs a parsed intent on behalf of the speaker.
  *
@@ -160,17 +216,8 @@ export async function dispatch(
 
 	if (!member) return deny("couldn't find you in this server.");
 
-	if (MUSIC_INTENTS.has(parsed.intent)) {
-		// Mirrors the InVoiceWithBot precondition: you have to be where the bot is playing.
-		const botChannelId = getMusicBotChannelId(guildId);
-		if (botChannelId && member.voice.channelId !== botChannelId) {
-			return deny("isn't in the voice channel with me.");
-		}
-
-		if (config.require_dj && !checkDJPermission(member, guildId)) {
-			return deny('needs the DJ role for that.');
-		}
-	}
+	const refused = gate(guildId, member, parsed.intent, config);
+	if (refused) return deny(refused);
 
 	let result: ActionResult<unknown>;
 	try {
