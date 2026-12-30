@@ -156,6 +156,11 @@ services:
       - /mnt/user/appdata/lyra/stt-models:/models
     networks:
       - lyra-net
+    # Published on the host for the bot once it runs in the Kubernetes cluster, which has no
+    # GPU: there STT_URL points at this host and port instead of http://stt:8000. The API has
+    # no login, so this must stay a port only the home network can reach.
+    ports:
+      - '8101:8000'
 
   # Self-hosted text-to-speech for the assistant's spoken acknowledgements.
   #
@@ -182,6 +187,9 @@ services:
       - /mnt/user/appdata/lyra/tts-voices:/voices
     networks:
       - lyra-net
+    # Published for the bot in the Kubernetes cluster, like stt above (TTS_URL there).
+    ports:
+      - '8102:8000'
 
 networks:
   traefik:
