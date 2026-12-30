@@ -1,127 +1,12 @@
+# What still runs on the Docker host: the two speech containers, because they need the GPU.
+#
+# The bot and Lavalink run in the home Kubernetes cluster since the move (MOON-321). Their
+# images are built by .github/workflows/build.yml on every push to main, and the cluster's
+# settings live in masonbesmer/homelab-gitops (apps/lyra/values.yaml), including every
+# environment variable the bot used to get from this file. Their data moved with them; the
+# old folders under /mnt/user/appdata/lyra (data, recordings, lavalink) are the copy from the
+# day of the move and are no longer written.
 services:
-  lavalink:
-    # Built from lavalink/Dockerfile (stock lavalink + our application.yml) by the stack's
-    # run_build at deploy time, rather than pulled from a registry - the config is a single
-    # COPY onto a cached base, so this is seconds and needs no separate build resource.
-    # Deliberately no `image:` key: with one set, the stack's auto_pull would try to pull a
-    # tag that nothing publishes and fail the deploy before the build ever ran.
-    build:
-      context: .
-      dockerfile: lavalink/Dockerfile
-    container_name: lyra-lavalink
-    restart: unless-stopped
-    dns:
-      - 1.1.1.1
-      - 1.0.0.1
-    environment:
-      - JAVA_OPTIONS=${JAVA_OPTIONS}
-      - SERVER_PORT=${SERVER_PORT}
-      - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD}
-      # Resolves ${OAUTH_REFRESH_TOKEN:} in lavalink/application.yml's oauth block. Komodo's
-      # stack environment has this stored as LAVALINK_OAUTH_REFRESH_TOKEN, not bare
-      # OAUTH_REFRESH_TOKEN - the unprefixed version here previously resolved to empty.
-      - OAUTH_REFRESH_TOKEN=${LAVALINK_OAUTH_REFRESH_TOKEN:-}
-    volumes:
-      # No application.yml mount - it is baked into the image (see lavalink/Dockerfile), so
-      # there is no host copy to keep in sync. plugins/ is the plugin jar download cache and
-      # logs/ is rollover output; both are container-written state, not config.
-      - /mnt/user/appdata/lyra/lavalink/plugins:/opt/Lavalink/plugins
-      - /mnt/user/appdata/lyra/lavalink/logs:/opt/Lavalink/logs
-    # Gates lyra-bot's start (see its depends_on). wget is busybox's, already in the alpine
-    # base, so no extra layer. /version needs the Authorization header like every other v4
-    # REST endpoint - without it Lavalink answers 401 and the check never goes healthy, which
-    # strands lyra-bot in Created forever. $$LAVALINK_SERVER_PASSWORD (escaped) is read from
-    # the container's own env at check time rather than interpolated into the compose config.
-    healthcheck:
-      test: ['CMD-SHELL', 'wget -q -O /dev/null --header="Authorization: $$LAVALINK_SERVER_PASSWORD" http://localhost:${SERVER_PORT:-2333}/version']
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      # Plugin jars download on a cold cache volume, which is far slower than the ~4s a warm
-      # boot takes. Failures before this elapses do not count against retries.
-      start_period: 90s
-    networks:
-      - lyra-net
-
-  lyra-bot:
-    container_name: lyra-bot
-    restart: unless-stopped
-    image: ghcr.io/masonbesmer/lyra-sapphire:latest
-    dns:
-      - 1.1.1.1
-      - 1.0.0.1
-    environment:
-      - DISCORD_TOKEN=${DISCORD_TOKEN}
-      # Optional: second bot token that owns music playback (DISCORD_LISTENER_TOKEN is the
-      # same secret under its old name). Unset means music shares Lyra's own voice state.
-      - DISCORD_MUSIC_TOKEN=${DISCORD_MUSIC_TOKEN:-}
-      - DISCORD_LISTENER_TOKEN=${DISCORD_LISTENER_TOKEN:-}
-      - OWNERS=${OWNERS}
-      - NODE_ENV=${NODE_ENV}
-      - BULK_OVERWRITE_GUILD_IDS=${BULK_OVERWRITE_GUILD_IDS}
-      - SQLITE_PATH=${SQLITE_PATH}
-      - LAVALINK_NODE_NAME=${LAVALINK_NODE_NAME}
-      - LAVALINK_HOST=${LAVALINK_HOST}
-      - LAVALINK_PASSWORD=${LAVALINK_PASSWORD}
-      - LAVALINK_SECURE=${LAVALINK_SECURE}
-      - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID}
-      - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET}
-      - OAUTH_REDIRECT_URI=${OAUTH_REDIRECT_URI}
-      - API_PORT=${API_PORT}
-      - DASHBOARD_ORIGIN=${DASHBOARD_ORIGIN}
-      - LAVALINK_RECONNECT_TRIES=${LAVALINK_RECONNECT_TRIES}
-      - LAVALINK_RECONNECT_INTERVAL=${LAVALINK_RECONNECT_INTERVAL}
-      - LAVALINK_REST_TIMEOUT=${LAVALINK_REST_TIMEOUT}
-      # Optional: where Lavalink fetches SoundCloud audio the bot downloaded. Unset means
-      # http://lyra-bot:$API_PORT over lyra-net.
-      - LAVALINK_MEDIA_BASE_URL=${LAVALINK_MEDIA_BASE_URL:-}
-      # Optional: Spotify app credentials so /play can resolve Spotify links via YouTube.
-      - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
-      - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
-      # Speech-to-text sidecar for the voice assistant. Resolves over lyra-net.
-      - STT_URL=${STT_URL:-http://stt:8000}
-      # Text-to-speech sidecar behind ack_mode=tts. Same network, same shape.
-      - TTS_URL=${TTS_URL:-http://tts:8000}
-      # Zone for spoken times and alarms; empty means America/Chicago.
-      - VOICE_TIMEZONE=${VOICE_TIMEZONE:-}
-      # Where "what's the weather" looks when no place is said.
-      - VOICE_HOME_LOCATION=${VOICE_HOME_LOCATION:-}
-      # Optional: Claude as the voice assistant's brain. Unset key means grammar + Gemini only.
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - CLAUDE_MODEL=${CLAUDE_MODEL:-}
-      - CLAUDE_GUILD_IDS=${CLAUDE_GUILD_IDS:-}
-      - CLAUDE_WEB_SEARCH=${CLAUDE_WEB_SEARCH:-}
-    # Without this the bot races Lavalink's boot on a stack redeploy and loses: Shoukaku 4.3.0
-    # keeps the first attempt's connectError set even when a later retry succeeds, so it tears
-    # down the good socket, and Shoukaku#addNode consumes the node's 'disconnect' to delete it
-    # from shoukaku.nodes, leaving the pool empty ("No nodes are online"). Starting only once
-    # Lavalink answers avoids the whole sequence.
-    #
-    # It only avoids it on `compose up`, though. Docker's restart policy brings containers back
-    # in its own order after a daemon or host restart and does NOT re-evaluate depends_on, so
-    # the race still runs on that path - which is exactly what happened on 2026-08-27. The
-    # actual recovery lives in LyraClient's self-heal poll, which re-adds nodes that deleted
-    # themselves; this gate just keeps the common path from needing it.
-    depends_on:
-      lavalink:
-        condition: service_healthy
-    volumes:
-      - /mnt/user/appdata/lyra/data:/app/data
-      - /mnt/user/appdata/lyra/recordings:/app/recordings
-    networks:
-      - lyra-net
-      - traefik
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=traefik
-      - traefik.http.routers.lyra.entrypoints=https
-      - traefik.http.routers.lyra.rule=Host(`lyra.latte.cx`)
-      - traefik.http.routers.lyra.tls=true
-      - traefik.http.services.lyra.loadbalancer.server.port=4000
-      - nfrastack.herald.enable=true
-    ports:
-      - '4000:4000'
-
   # Self-hosted speech-to-text for the voice assistant.
   #
   # GPU access goes through CDI (Container Device Interface). This host exposes the card only
@@ -156,9 +41,9 @@ services:
       - /mnt/user/appdata/lyra/stt-models:/models
     networks:
       - lyra-net
-    # Published on the host for the bot once it runs in the Kubernetes cluster, which has no
-    # GPU: there STT_URL points at this host and port instead of http://stt:8000. The API has
-    # no login, so this must stay a port only the home network can reach.
+    # Published on the host for the bot in the Kubernetes cluster, which has no GPU: its
+    # STT_URL points at this host and port. The API has no login, so this must stay a port
+    # only the home network can reach.
     ports:
       - '8101:8000'
 
@@ -192,8 +77,6 @@ services:
       - '8102:8000'
 
 networks:
-  traefik:
-    external: true
   # Renamed from lyra-network (2026-08-15) so the deploy creates a fresh bridge
   # whose iptables FORWARD rules land above libvirt's — the old network lost all
   # outbound traffic after the 08-14 host reboot. See docs/incidents/2026-08-15-dns-outage.md
