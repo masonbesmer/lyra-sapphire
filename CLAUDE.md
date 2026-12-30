@@ -28,16 +28,12 @@ Read `gh api repos/masonbesmer/lyra-sapphire/pulls/<n>/comments`, fix the findin
 
 ## Deploys
 
-Merging to `main` auto-deploys `lyra-sapphire-prod` through a Komodo webhook (CloneRepo → RunBuild → DeployStack, about 5½ minutes). Don't offer to redeploy and don't report a merged change as "not live" — the deploy already started.
+Merging to `main` deploys by itself. Don't offer to redeploy and don't report a merged change as "not live" — it already started.
 
-Komodo's cached stack fields (`deployed_hash`, `remote_errors`) go stale. Check the host (moonlink) instead:
-
-```sh
-docker ps --filter name=lyra --format '{{.Names}}\t{{.Status}}'
-cd /boot/config/komodo/periphery-agent/data/stacks/lyra-sapphire-prod && git log --oneline -1
-```
-
-Container uptime and the clone's HEAD are what's actually running. Komodo's `list_updates` is reliable for in-flight deploys (`status: InProgress`).
+- **Bot and Lavalink** run in the home Kubernetes cluster (namespace `lyra`). The `build` workflow publishes `ghcr.io/masonbesmer/lyra-sapphire:1.0.<run>` and `ghcr.io/masonbesmer/lyra-lavalink:1.0.<run>`; a watcher on the owner's claudebox (`lyra-deploy.timer`) then raises both versions in `masonbesmer/homelab-gitops` (`apps/lyra/values.yaml`) and ArgoCD rolls them out. Live a minute or two after `build` turns green. Check: `kubectl -n lyra get deploy lyra -o jsonpath='{..image}'`.
+- **Speech (`stt`, `tts`)** needs the GPU and is still the Komodo stack `lyra-sapphire-prod` on the Docker host (moonlink), deployed by the same Komodo webhook as before from `docker-compose.prod.yml`. Check on the host: `docker ps --filter name=lyra --format '{{.Names}}\t{{.Status}}'`.
+- The bot's environment variables and secrets are in `apps/lyra/values.yaml` of homelab-gitops, not in the Komodo stack. A new variable needs a line there (secrets as SealedSecrets).
+- A new image must pass the checks in `build.yml`: no root, read-only disk. Write only to `/app/data`, `/app/recordings` and the temp folder.
 
 ## Secrets and local data
 
