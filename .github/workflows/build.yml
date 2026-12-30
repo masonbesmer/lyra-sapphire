@@ -1,0 +1,93 @@
+# Builds the two images the Kubernetes cluster runs and publishes them as 1.0.<run>:
+# the bot, and Lavalink with our application.yml baked in. Runs on every push to main.
+# The speech containers (stt, tts) are not built here: they need the GPU and stay a Komodo
+# stack on the Docker host, see docker-compose.prod.yml.
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/masonbesmer/lyra-sapphire
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker build --pull --tag "$IMAGE:$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" .
+      # The cluster runs it as user 1000 on a read-only disk. With a token Discord rejects, the
+      # bot must still get as far as logging in: everything before that (native modules, the
+      # SQLite file, the models) has loaded by then.
+      - name: Check that it starts without root on a read-only disk
+        run: |
+          docker run --name bot --user 1000:1000 --read-only --tmpfs /tmp:uid=1000 \
+            --tmpfs /app/data:uid=1000 --tmpfs /app/recordings:uid=1000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --env DISCORD_TOKEN=not-a-real-token --env NODE_ENV=production \
+            --env SQLITE_PATH=/app/data/word_triggers.db --env HOME=/tmp \
+            "$IMAGE:$VERSION" > bot.log 2>&1 || true
+          cat bot.log
+          grep -q 'Logging in' bot.log
+          grep -q 'TokenInvalid' bot.log
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker logout ghcr.io
+  lavalink:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/masonbesmer/lyra-lavalink
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker build --pull --file lavalink/Dockerfile --tag "$IMAGE:$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" .
+      # Same conditions as in the cluster: its own user, a read-only disk, plugins and logs on
+      # volumes. /version answers only once Lavalink has loaded our config and its plugins.
+      - name: Check that it starts on a read-only disk
+        run: |
+          docker run --detach --name lavalink --read-only --tmpfs /tmp:uid=322 \
+            --tmpfs /opt/Lavalink/plugins:uid=322 --tmpfs /opt/Lavalink/logs:uid=322 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --env LAVALINK_SERVER_PASSWORD=check --env SERVER_PORT=2333 \
+            --publish 127.0.0.1:2333:2333 "$IMAGE:$VERSION"
+          curl --silent --show-error --fail --retry 40 --retry-all-errors --retry-delay 3 --max-time 5 \
+            --header 'Authorization: check' --write-out '\n/version %{http_code}\n' http://127.0.0.1:2333/version \
+            || { docker logs lavalink; exit 1; }
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker logout ghcr.io
